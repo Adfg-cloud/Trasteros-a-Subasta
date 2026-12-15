@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Trasteros a subasta</title>
+<meta name="claude:search" content="Juego de subastas de trasteros para jugar en grupo desde el móvil. Se crea una sala con código y QR, cada jugador entra con su nombre, mira el almacén, decide si paga la entrada y puja.">
+<style>
+:root{--bg:#dfe3e6;--card:#fff;--ink:#17212b;--acc:#f2b705;--mut:#56636f;--bad:#b3261e;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);color-scheme:light}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#151b21;--card:#222b34;--ink:#eef1f3;--mut:#a4b0bb;--bad:#ff8a80;color-scheme:dark}}
+:root[data-theme=dark]{--bg:#151b21;--card:#222b34;--ink:#eef1f3;--mut:#a4b0bb;--bad:#ff8a80;color-scheme:dark}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.45 system-ui,sans-serif}
+main{max-width:440px;margin:auto;padding:16px}
+h1{font-size:2rem;font-stretch:condensed;margin:0 0 12px;padding:18px 14px;color:#17212b;background:repeating-linear-gradient(#f2b705 0 14px,#d9a204 14px 17px);border-bottom:8px solid #17212b}
+.c{background:var(--card);border-radius:6px;padding:14px;margin:10px 0}
+input,button{font:inherit;width:100%;padding:13px;margin:5px 0;border-radius:6px;border:2px solid var(--mut);background:var(--card);color:var(--ink)}
+button{background:var(--acc);border-color:var(--acc);color:#17212b;font-weight:700;cursor:pointer}
+button.s{background:transparent;border-color:var(--mut);color:var(--ink)}button:disabled{opacity:.45}
+.big{font-size:2.8rem;font-weight:800;text-align:center;letter-spacing:.1em}.m{color:var(--mut)}.e{color:var(--bad)}
+ul{list-style:none;padding:0;margin:0}li{display:flex;justify-content:space-between;gap:8px;padding:4px 0}
+.g{display:grid;grid-template-columns:1fr 1fr;gap:8px}figure{margin:0;padding:8px;text-align:center;border:2px solid var(--mut);border-radius:6px}figure i{font-size:3.2rem;font-style:normal}figure img{width:100%;aspect-ratio:1;object-fit:contain}
+#qr{background:#fff;padding:12px;width:max-content;margin:8px auto}
+</style></head><body><main><h1>Trasteros a subasta</h1><div id="app" class="m">Cargando…</div><p id="err" class="e" role="alert"></p></main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<script>
+const URL_JUEGO="https://claude.ai/artifact/2MxRKsQG2CEc9o11UkaFoD";
+const DINERO=1000,ENTRADA=50,RONDAS=8,T={size:30,view:60,bid:20,manage:30},HUECOS=3,VENTA=40;
+const POW={linterna:["Linterna","ves una cosa tapada más"],apagon:["Bombilla fundida","los demás no ven nada"],cupon:["Pase gratis","entras sin pagar"]};
+const TAM=[["pequeño",3,1],["mediano",4,2],["grande",6,2]];
+const TAB=Math.random().toString(36).slice(2);
+const COSAS=[["Guitarra firmada",420],["Reloj antiguo",350],["Consola retro",180],["Caja de vinilos",160],["Bici de montaña",220],["Cuadro misterioso",500],["Lámpara de diseño",130],["Cómics de colección",260],["Taladro",70],["Sofá decente",90],["Maniquí",20],["Caja de cables",5],["Zapatos sueltos",0],["Microondas roto",0],["Colchón manchado",-80],["Moho negro",-150],["Nido de ratas",-120],["Bidón con fuga",-200],["Jukebox clásica",450],["Máquina de coser antigua",200],["Tabla de surf",150],["Cámara analógica",240],["Monedas antiguas",380],["Patinete eléctrico",190],["Telescopio",210],["Acordeón",170],["Vajilla desparejada",15],["Revistas mojadas",0],["Multas sin pagar",-100],["Nevera con comida podrida",-90],["Termitas",-160],["Neumáticos que hay que reciclar",-60]];
+let askEnd=false,db,code,me,room,players=[],subs=[],seen="",end=0,busy=false;
+const $=i=>document.getElementById(i);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>"&#"+c.charCodeAt(0)+";");
+const slug=n=>n.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"");
+const store=v=>{try{if(v===undefined)return JSON.parse(localStorage.getItem("tr"));localStorage.setItem("tr",JSON.stringify(v))}catch(e){return null}};
+const R=()=>db.doc("rooms/"+code), P=id=>db.doc("rooms/"+code+"/players/"+id);
+const fail=e=>{$("err").textContent="No se ha podido: "+(e&&e.message||e)+". Comprueba que tienes permiso para participar y vuelve a intentarlo."};
+const run=f=>async()=>{$("err").textContent="";try{await f()}catch(e){fail(e)}};
+
+function next(round){
+  const size=Math.floor(Math.random()*3),keys=Object.keys(POW);
+  const unit=[...COSAS].sort(()=>Math.random()-.5).slice(0,TAM[size][1]).map(([n,v])=>({n,v}));
+  const found=Math.random()<.25?keys[Math.floor(Math.random()*keys.length)]:"";
+  return{phase:"size",round,size,unit,found,winner:"",price:0,top:0};
+}
+const used=(p,k)=>p.use===k&&p.useRound===room.round;
+const EMO=Object.fromEntries(COSAS.map(([n],i)=>[n,["🎸","🕰️","🕹️","💿","🚵","🖼️","💡","📚","🛠️","🛋️","🧍","🔌","👞","📻","🛏️","🦠","🐀","🛢️","🎶","🧵","🏄","📷","🪙","🛴","🔭","🪗","🍽️","📰","🧾","🤢","🐜","🛞"][i]||"📦"]));
+const IMG={};
+const pic=n=>IMG[n]?`<img src="${IMG[n]}" alt="">`:`<i>${EMO[n]||"📦"}</i>`;
+const cards=(a,v)=>`<div class="g">${a.map(x=>`<figure>${pic(x.n)}<figcaption>${x.n}${v?`<br><b>${x.v} €</b>`:""}</figcaption></figure>`).join("")}</div>`;
+const host=()=>room&&room.host===me;
+
+function home(){
+  const h=(location.hash.match(/^#s(\d{4})$/)||[])[1]||"";
+  $("app").className="";
+  $("app").innerHTML=`<div class="c"><input id="nom" maxlength="14" placeholder="Tu nombre" aria-label="Tu nombre">
+  <input id="cod" inputmode="numeric" maxlength="4" placeholder="Código de sala" aria-label="Código de sala" value="${h}">
+  <button id="join">Entrar en la sala</button></div><button class="s" id="new">Crear una sala nueva</button>`;
+  $("join").onclick=run(()=>join($("cod").value.trim()));
+  $("new").onclick=run(async()=>{
+    if(!slug($("nom").value))throw new Error("escribe tu nombre");
+    let c;do{c=String(1000+Math.floor(Math.random()*9000))}while((await db.doc("rooms/"+c).get()).exists);
+    const id=slug($("nom").value);
+    await db.doc("rooms/"+c).set({host:id,phase:"lobby",round:0});
+    await join(c,true);
+  });
+}
+async function join(c,creator){
+  const name=$("nom").value.trim(),id=slug(name);
+  if(!id)throw new Error("escribe tu nombre");
+  if(!/^\d{4}$/.test(c))throw new Error("el código tiene 4 cifras");
+  const r=await db.doc("rooms/"+c).get();
+  if(!r.exists)throw new Error("esa sala no existe");
+  if(r.data().phase!=="lobby")throw new Error("la partida ya ha empezado");
+  code=c;const ref=P(id);
+  const lock=await ref.acquire({holder:TAB,ttlMs:5000});
+  const old=await ref.get();
+  if(!lock.acquired||(old.exists&&old.data().name))throw new Error("ese nombre ya está cogido");
+  if((await db.collection("rooms/"+c+"/players").get()).docs.length>=12)throw new Error("la sala está llena (12)");
+  await ref.set({name,money:DINERO,stuff:0,bag:[],t:Date.now()});
+  me=id;store({code,me});watch();
+}
+function watch(){
+  subs.forEach(u=>u());
+  subs=[R().onSnapshot(s=>{if(!s.exists)return home();room=s.data();
+      const k=room.phase+room.round+(room.phase==="bid"?"-"+room.top:"");
+      if(k!==seen){seen=k;end=Date.now()+(T[room.phase]||0)*1000}draw()},fail),
+    db.collection("rooms/"+code+"/players").onSnapshot(q=>{players=q.docs.map(d=>({id:d.id,bag:[],...d.data()})).filter(p=>p.name).sort((a,b)=>a.t-b.t);draw()},fail)];
+}
+const list=f=>`<ul class="c">${players.map(p=>`<li><span>${esc(p.name)}${p.id===room.host?" (anfitrión)":""}</span><span>${f(p)}</span></li>`).join("")}</ul>`;
+const inside=p=>p.round===room.round&&p.in===true;
+const best=()=>players.filter(p=>p.bidRound===room.round&&inside(p)).sort((a,b)=>b.bid-a.bid||a.bidAt-b.bidAt)[0];
+
+let shown="";
+function draw(){
+  if(!room||!me)return;const my=players.find(p=>p.id===me);if(!my)return;
+  let h="";const u=room.unit||[],top=best();
+  if(room.phase==="lobby"){
+    h=`<div class="c"><div class="big">${code}</div><div id="qr"></div><p class="m">Escanea el QR o escribe el código.</p></div>${list(()=>"dentro")}`+
+    (host()?`<button id="go" ${players.length<2?"disabled":""}>TODOS LISTOS</button>`:`<p>Esperando a que el anfitrión empiece.</p>`);
+  }else if(room.phase==="end"){
+    const w=[...players].sort((a,b)=>b.money+b.stuff-a.money-a.stuff);
+    h=`<div class="c"><h2>Gana ${esc(w[0].name)}</h2><ul>${w.map(p=>`<li><span>${esc(p.name)}</span><b>${p.money+p.stuff} €</b></li>`).join("")}</ul></div><button id="out">Salir</button>`;
+  }else{
+    h=`<p>Almacén ${room.round} de ${RONDAS}. Tienes <b>${my.money} €</b> y objetos por <b>${my.stuff} €</b>.</p>`;
+    h+=`<div class="big" id="clk"></div>`;
+    const [tam,total,vis]=TAM[room.size]||TAM[1];
+    if(room.phase==="size"){
+      h+=`<div class="c"><h2>Viene un almacén ${tam}</h2>Tiene ${total} cosas.</div>`;
+      if(my.ready===room.round)h+=`<p>Listo. Esperando al resto.</p>`;
+      else h+=(my.useRound===room.round?`<p>Has usado: ${POW[my.use][0]}.</p>`:[...new Set(my.bag)].map(k=>`<button class="s" data-u="${k}">Usar ${POW[k][0]}: ${POW[k][1]}</button>`).join("")||`<p class="m">No tienes power ups.</p>`)+`<button id="ok">Listo, abrir puerta</button>`;
+    }else if(room.phase==="view"){
+      const dark=!used(my,"apagon")&&players.some(p=>p.id!==me&&used(p,"apagon"));
+      const n=vis+(used(my,"linterna")?1:0);
+      h+=dark?`<div class="c">La luz no funciona. No ves nada.</div>`:`<div class="c">Desde la puerta se ve:${cards(u.slice(0,n))}<p class="m">Cosas tapadas: ${u.length-n}</p></div>`;
+      h+=my.round===room.round?`<p>${my.in?"Vas a pujar.":"Pasas de este almacén."} Esperando al resto.</p>`:
+        `<button id="yes" ${my.money<ENTRADA&&!used(my,"cupon")?"disabled":""}>Entrar (${used(my,"cupon")?0:ENTRADA} €)</button><button class="s" id="no">Paso</button>`;
+    }else if(room.phase==="bid"){
+      h+=`<div class="c">${top?`Va ganando <b>${esc(top.name)}</b> con <b>${top.bid} €</b>`:"Todavía no hay pujas"}</div>`;
+      if(inside(my))h+=[10,50,100].map(n=>`<button data-p="${n}" ${(top&&top.id===me)||(top?top.bid:0)+n>my.money?"disabled":""}>Pujar ${(top?top.bid:0)+n} €</button>`).join("");
+      else h+=`<p>No has entrado en esta subasta.</p>`;
+    }else{
+      h+=`<div class="c"><h2>${room.winner?esc(room.winner)+" se lo lleva por "+room.price+" €":"Nadie lo compra"}</h2>${room.winnerId===me&&room.winner?cards(u,true)+(room.found?`<p>Dentro había un power up: <b>${POW[room.found][0]}</b></p>`:"")+`<p class="m">Lo malo se paga con dinero.</p>`:`<p class="m">El contenido es secreto.</p>`}</div>`;
+      if(room.winnerId===me&&room.winner){
+        h+=`<div class="c">Tu mochila (máximo ${HUECOS}; lo que sobre al acabar el tiempo se pierde)</div>`+my.bag.map((k,i)=>`<button class="s" data-v="${i}">Vender ${POW[k][0]} por ${VENTA} €</button>`).join("")+(my.done===room.round?`<p>Terminado.</p>`:`<button id="done" ${my.bag.length>HUECOS?"disabled":""}>Terminar de gestionar</button>`);
+      }else if(room.winner)h+=`<p>${esc(room.winner)} está gestionando su almacén.</p>`;
+    }
+  }
+  if(host()&&room.phase!=="lobby"&&room.phase!=="end")h+=askEnd?`<button id="end2">Sí, terminar ya</button><button class="s" id="end0">Cancelar</button>`:`<button class="s" id="end1">Terminar partida</button>`;
+  if(h!==shown){shown=h;$("app").innerHTML=h;
+    if($("qr")&&window.QRCode)new QRCode($("qr"),{text:URL_JUEGO+"#s"+code,width:180,height:180});
+    const on=(i,f)=>{if($(i))$(i).onclick=run(f)};
+    on("go",()=>R().update(next(1)));
+    on("end1",async()=>{askEnd=true;draw()});
+    on("end0",async()=>{askEnd=false;draw()});
+    on("end2",async()=>{askEnd=false;await R().update({phase:"end"})});
+    on("ok",()=>P(me).update({ready:room.round}));
+    on("done",()=>P(me).update({done:room.round}));
+    document.querySelectorAll("[data-u]").forEach(b=>b.onclick=run(()=>{const bag=[...my.bag];bag.splice(bag.indexOf(b.dataset.u),1);return P(me).update({bag,use:b.dataset.u,useRound:room.round})}));
+    document.querySelectorAll("[data-v]").forEach(b=>b.onclick=run(()=>{const bag=[...my.bag];bag.splice(+b.dataset.v,1);return P(me).update({bag,money:my.money+VENTA})}));
+    on("yes",()=>P(me).update({round:room.round,in:true,money:my.money-(used(my,"cupon")?0:ENTRADA)}));
+    on("no",()=>P(me).update({round:room.round,in:false}));
+    on("out",()=>{store(null);location.reload()});
+    document.querySelectorAll("[data-p]").forEach(b=>b.onclick=run(()=>P(me).update({bidRound:room.round,bid:(best()?best().bid:0)+ +b.dataset.p,bidAt:Date.now()})));
+  }
+  clock();
+}
+function clock(){if($("clk"))$("clk").textContent=Math.max(0,Math.ceil((end-Date.now())/1000))}
+async function tick(){
+  clock();if(!host()||busy)return;busy=true;
+  try{const top=best(),over=Date.now()>=end;
+    const age=Date.now()-(end-(T[room.phase]||0)*1000);
+    if(room.phase==="size"&&(over||(age>5000&&players.every(p=>p.ready===room.round))))
+      await R().update({phase:"view"});
+    else if(room.phase==="view"&&(over||players.every(p=>p.round===room.round)))
+      await R().update({phase:players.some(inside)?"bid":"manage",top:0,winner:"",winnerId:""});
+    else if(room.phase==="manage"){
+      const w=players.find(p=>p.id===room.winnerId);
+      if(over||(age>10000&&w&&w.done===room.round)){
+        if(w&&w.bag.length>HUECOS)await P(w.id).update({bag:w.bag.slice(0,HUECOS)});
+        await R().update(room.round<RONDAS?next(room.round+1):{phase:"end"});
+      }
+    }
+    else if(room.phase==="bid"){
+      if(top&&top.bid!==room.top)await R().update({top:top.bid});
+      else if(over){
+        if(top){
+          const good=room.unit.reduce((s,x)=>s+Math.max(0,x.v),0),bad=room.unit.reduce((s,x)=>s+Math.max(0,-x.v),0);
+          await P(top.id).update({money:Math.max(0,top.money-top.bid-bad),stuff:top.stuff+good,bag:room.found?[...top.bag,room.found]:top.bag});
+        }
+        await R().update({phase:"manage",winner:top?top.name:"",winnerId:top?top.id:"",price:top?top.bid:0});
+      }
+    }
+  }catch(e){fail(e)}busy=false;
+}
+(async()=>{
+  db=window.claude&&await claude.use("db");
+  if(!db){$("app").textContent="Para jugar, abre esta página con tu cuenta de Claude iniciada.";return}
+  const s=store();
+  if(s&&s.code){try{if((await db.doc("rooms/"+s.code+"/players/"+s.me).get()).exists){code=s.code;me=s.me;$("app").className="";watch()}else home()}catch(e){home()}}else home();
+  setInterval(tick,500);
+})();
+</script></body></html>
