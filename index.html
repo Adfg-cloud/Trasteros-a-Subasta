@@ -24,7 +24,7 @@ ul{list-style:none;padding:0;margin:0}li{display:flex;justify-content:space-betw
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
 <script>
 // 1) PEGA AQUÍ TU CONFIGURACIÓN DE FIREBASE
-const FB={apiKey:"PEGA_AQUI",databaseURL:"PEGA_AQUI"};
+const FB={apiKey:"AIzaSyBodLIrXBdfguMHFhRnnLbwXxHBeHds0Xk",databaseURL:"https://trasteros-a-subaste-default-rtdb.europe-west1.firebasedatabase.app"};
 function fbShim(){
   firebase.initializeApp(FB);const d=firebase.database();
   const snap=s=>({exists:s.exists(),data:()=>s.val()});
